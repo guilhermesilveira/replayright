@@ -1,13 +1,23 @@
 {
-  "name": "replayright",
+  "name": "@guilhermesilveira/replayright",
   "version": "0.1.0",
-  "private": true,
+  "private": false,
+  "description": "CLI to record and replay browser flows with Playwright and git-backed storage",
+  "license": "MIT",
   "type": "module",
   "bin": {
     "replayright": "./dist/cli.js"
   },
+  "files": [
+    "dist",
+    "README.md",
+    "playwright.replay.config.ts"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "rm -rf dist && tsc -p tsconfig.json",
     "clean": "rm -rf dist tests/*.js tests/*.d.ts",
     "dev": "tsx src/cli.ts",
     "test": "vitest run",
