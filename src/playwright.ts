@@ -2,18 +2,13 @@ import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "playwright";
-import { expect, type Page } from "playwright/test";
 import { getPlaywrightCliPath } from "./package-paths.js";
+import type { RecordingTriggerOptions } from "./types.js";
 
 export type CommandResult = {
   exitCode: number;
   stdout: string;
   stderr: string;
-};
-
-export type DomSnapshotCaptureResult = {
-  snapshots: Map<number, string>;
-  warning: string | null;
 };
 
 export async function runPlaywrightCommand(
@@ -52,47 +47,34 @@ export async function runPlaywrightCommand(
   });
 }
 
-export async function spawnCodegenRecorder(
-  outputFile: string,
-  entryUrl: string,
-  userDataDir?: string
-): Promise<{
-  waitForExit: () => Promise<number>;
-  terminate: () => void;
-}> {
-  const cwd = process.cwd();
-  const args = [
-    getPlaywrightCliPath(),
-    "codegen",
-    "--target",
-    "playwright-test",
-    "--output",
-    path.resolve(outputFile),
-  ];
+type RecorderSnippet = {
+  code: string;
+  domSnapshotPath?: string;
+};
 
-  if (userDataDir) {
-    args.push("--user-data-dir", path.resolve(userDataDir));
-  }
+type RecorderEventSink = {
+  actionAdded?: (_page: unknown, data: any, code: string) => void | Promise<void>;
+  actionUpdated?: (_page: unknown, data: any, code: string) => void | Promise<void>;
+  signalAdded?: (_page: unknown, data: any) => void | Promise<void>;
+};
 
-  args.push(entryUrl);
-
-  const child = spawn(process.execPath, args, {
-    cwd,
-    stdio: "inherit",
-    env: process.env,
-  });
-
-  return {
-    waitForExit: async () =>
-      await new Promise<number>((resolve, reject) => {
-        child.on("error", reject);
-        child.on("close", (code) => resolve(code ?? 1));
-      }),
-    terminate: () => {
-      child.kill("SIGINT");
-    },
-  };
-}
+type InternalRecorderContext = {
+  addInitScript: (script: string) => Promise<void>;
+  exposeBinding: (name: string, callback: (...args: any[]) => any) => Promise<unknown>;
+  pages: () => Array<{
+    goto: (url: string) => Promise<void>;
+    url: () => string;
+    on: (event: string, cb: (...args: any[]) => void) => void;
+  }>;
+  newPage: () => Promise<{
+    goto: (url: string) => Promise<void>;
+    url: () => string;
+    on: (event: string, cb: (...args: any[]) => void) => void;
+  }>;
+  close: () => Promise<void>;
+  waitForEvent: (event: string) => Promise<unknown>;
+  _enableRecorder: (params: Record<string, unknown>, sink: RecorderEventSink) => Promise<void>;
+};
 
 function compileUrlPattern(rawPattern: string): RegExp {
   try {
@@ -102,15 +84,57 @@ function compileUrlPattern(rawPattern: string): RegExp {
   }
 }
 
-function buildOverlayScript(): string {
+function buildRawRecordedSpec(snippets: RecorderSnippet[]): string {
+  const bodyLines = snippets.flatMap((snippet) => {
+    const statementLines = snippet.code.split("\n");
+    return snippet.domSnapshotPath
+      ? [`// current DOM is ${snippet.domSnapshotPath}`, ...statementLines]
+      : statementLines;
+  });
+
+  return [
+    `import { test, expect } from "@playwright/test";`,
+    ``,
+    `test("test", async ({ page }) => {`,
+    ...bodyLines.map((line) => `  ${line}`),
+    `});`,
+    ``,
+  ].join("\n");
+}
+
+function buildDomCaptureScript(): string {
+  return `
+(() => {
+  if (window.__replayrightDomCaptureInstalled) return;
+  window.__replayrightDomCaptureInstalled = true;
+  document.addEventListener('click', async event => {
+    if (!event.isTrusted) return;
+    const path = event.composedPath().map(item => {
+      const nodeName = item && typeof item === 'object' && 'nodeName' in item ? item.nodeName : '';
+      return typeof nodeName === 'string' ? nodeName.toLowerCase() : '';
+    });
+    if (path.some(name => name === 'x-pw-glass' || name.startsWith('x-pw-'))) return;
+    const target = event.target;
+    if (target instanceof Element && target.closest('[data-replayright-control="overlay"]')) return;
+    const root = document.documentElement;
+    if (!root) return;
+    await window.__replayrightBeforeClickDom({ html: root.outerHTML });
+  }, true);
+})();
+  `;
+}
+
+function buildStartOverlayScript(): string {
   return `
 (() => {
   const overlayId = "__replayright_recording_overlay__";
+  const remove = () => document.getElementById(overlayId)?.remove();
+  window.__replayrightHideStartOverlay = remove;
   const render = () => {
-    const existing = document.getElementById(overlayId);
-    if (existing) return;
+    if (document.getElementById(overlayId)) return;
     const root = document.createElement("div");
     root.id = overlayId;
+    root.setAttribute("data-replayright-control", "overlay");
     root.style.position = "fixed";
     root.style.right = "16px";
     root.style.bottom = "16px";
@@ -129,7 +153,7 @@ function buildOverlayScript(): string {
     title.style.fontWeight = "700";
     title.style.marginBottom = "8px";
     const hint = document.createElement("div");
-    hint.textContent = "Navigate freely. Click below when you want Playwright codegen to start.";
+    hint.textContent = "Navigate freely. Click below when you want recording to start.";
     hint.style.marginBottom = "10px";
     const button = document.createElement("button");
     button.type = "button";
@@ -145,6 +169,7 @@ function buildOverlayScript(): string {
       title.textContent = "Replayright: starting recorder...";
       button.disabled = true;
       await window.__replayrightStartRecording();
+      remove();
     });
     root.append(title, hint, button);
     document.documentElement.appendChild(root);
@@ -158,181 +183,190 @@ function buildOverlayScript(): string {
   `;
 }
 
-async function installOverlay(page: Page): Promise<void> {
-  await page.addInitScript(buildOverlayScript());
+function matchesConfiguredUrl(urlString: string, pattern: RegExp | null): boolean {
+  if (!pattern) {
+    return false;
+  }
+
   try {
-    await page.evaluate(buildOverlayScript());
+    const parsed = new URL(urlString);
+    return (
+      pattern.test(urlString) ||
+      pattern.test(`${parsed.pathname}${parsed.search}${parsed.hash}`)
+    );
   } catch {
-    // Ignore pages that reject script injection while navigating.
+    return pattern.test(urlString);
   }
 }
 
-export async function waitForRecordingStart(options: {
+export async function spawnCodegenRecorder(options: {
+  outputFile: string;
   entryUrl: string;
-  userDataDir: string;
-  startRecordingManually?: boolean;
-  startRecordingUrlPattern?: string;
-  stdin?: NodeJS.ReadStream;
+  userDataDir?: string;
+  domSnapshotsDir: string;
+  artifactDir: string;
   stdout?: NodeJS.WriteStream;
-}): Promise<string> {
-  if (!options.startRecordingManually && !options.startRecordingUrlPattern) {
-    return options.entryUrl;
-  }
-
-  const stdin = options.stdin ?? process.stdin;
+  triggerOptions?: RecordingTriggerOptions;
+}): Promise<{
+  waitForExit: () => Promise<number>;
+  terminate: () => void;
+  getRecordingEntryUrl: () => string;
+}> {
   const stdout = options.stdout ?? process.stdout;
-  const urlPattern = options.startRecordingUrlPattern
-    ? compileUrlPattern(options.startRecordingUrlPattern)
+  const snippets: RecorderSnippet[] = [];
+  const pendingDomSnapshotPaths: string[] = [];
+  const urlPattern = options.triggerOptions?.startRecordingUrlPattern
+    ? compileUrlPattern(options.triggerOptions.startRecordingUrlPattern)
     : null;
-  const context = await chromium.launchPersistentContext(options.userDataDir, {
-    headless: false,
+  let domSnapshotCount = 0;
+  let started = false;
+  let closeRequested = false;
+  let context: InternalRecorderContext | null = null;
+  let currentRecordingEntryUrl = options.entryUrl;
+  let resolveExit: ((code: number) => void) | null = null;
+  const finishExit = (code: number): void => {
+    if (!resolveExit) {
+      return;
+    }
+    const resolve = resolveExit;
+    resolveExit = null;
+    resolve(code);
+  };
+
+  const writeCurrentSpec = async (): Promise<void> => {
+    await writeFile(options.outputFile, buildRawRecordedSpec(snippets), "utf8");
+  };
+
+  await writeCurrentSpec();
+
+  const exitPromise = new Promise<number>((resolve) => {
+    resolveExit = resolve;
   });
 
-  const matchesConfiguredUrl = (urlString: string): boolean => {
-    if (!urlPattern) {
-      return false;
+  const startRecorder = async (reason: "manual" | "url" | "immediate"): Promise<void> => {
+    if (!context || started) {
+      return;
     }
-
-    try {
-      const parsed = new URL(urlString);
-      return (
-        urlPattern.test(urlString) ||
-        urlPattern.test(`${parsed.pathname}${parsed.search}${parsed.hash}`)
-      );
-    } catch {
-      return urlPattern.test(urlString);
+    started = true;
+    currentRecordingEntryUrl = context.pages().at(-1)?.url() || options.entryUrl;
+    snippets.push({
+      code: `await page.goto(${JSON.stringify(currentRecordingEntryUrl)});`,
+    });
+    await writeCurrentSpec();
+    if (reason !== "immediate") {
+      stdout.write(`Recording from ${currentRecordingEntryUrl}\n`);
     }
-  };
-
-  const resolveCurrentUrl = (): string => {
-    const currentUrl = context.pages().at(-1)?.url();
-    return currentUrl && currentUrl !== "about:blank" ? currentUrl : options.entryUrl;
-  };
-
-  const startedUrl = await new Promise<string>((resolve) => {
-    let settled = false;
-
-    const finish = (reason: "manual" | "url") => {
-      if (settled) {
-        return;
+    await context._enableRecorder(
+      {
+        language: "playwright-test",
+        launchOptions: { headless: false },
+        contextOptions: {},
+        mode: "recording",
+        handleSIGINT: false,
+      },
+      {
+        actionAdded: async (_page, data, code) => {
+          if (!code.trim()) {
+            return;
+          }
+          const snippet: RecorderSnippet = { code };
+          if (pendingDomSnapshotPaths.length > 0) {
+            snippet.domSnapshotPath = pendingDomSnapshotPaths.shift();
+          }
+          snippets.push(snippet);
+          await writeCurrentSpec();
+        },
+        actionUpdated: async (_page, _data, code) => {
+          if (!code.trim()) {
+            return;
+          }
+          if (!snippets.length) {
+            snippets.push({ code });
+          } else {
+            snippets[snippets.length - 1] = {
+              ...snippets[snippets.length - 1],
+              code,
+            };
+          }
+          await writeCurrentSpec();
+        },
       }
-      settled = true;
-      const currentUrl = resolveCurrentUrl();
-      stdout.write(
-        reason === "manual"
-          ? `Replayright is starting Playwright codegen at ${currentUrl}\n`
-          : `Replayright matched the configured recording URL and is starting codegen at ${currentUrl}\n`
-      );
-      resolve(currentUrl);
-    };
+    );
+  };
 
-    const watchPage = async (page: Page) => {
-      await installOverlay(page);
-      page.on("framenavigated", (frame) => {
-        if (frame === page.mainFrame() && matchesConfiguredUrl(frame.url())) {
-          finish("url");
+  void (async () => {
+    try {
+      context = (await chromium.launchPersistentContext(options.userDataDir ?? "", {
+        headless: false,
+      })) as unknown as InternalRecorderContext;
+
+      await context.exposeBinding(
+        "__replayrightBeforeClickDom",
+        async (_source: unknown, payload: { html?: string }) => {
+          if (!payload.html) {
+            return;
+          }
+          domSnapshotCount += 1;
+          const fileName = `dom-${String(domSnapshotCount).padStart(3, "0")}.html`;
+          const absolutePath = path.join(options.domSnapshotsDir, fileName);
+          await mkdir(options.domSnapshotsDir, { recursive: true });
+          await writeFile(absolutePath, payload.html, "utf8");
+          pendingDomSnapshotPaths.push(path.posix.join(options.artifactDir, "dom", fileName));
+        }
+      );
+
+      await context.addInitScript(buildDomCaptureScript());
+
+      if (
+        options.triggerOptions?.startRecordingManually ||
+        options.triggerOptions?.startRecordingUrlPattern
+      ) {
+        await context.exposeBinding("__replayrightStartRecording", async () => {
+          await startRecorder("manual");
+        });
+        await context.addInitScript(buildStartOverlayScript());
+      }
+
+      const page = context.pages()[0] ?? (await context.newPage());
+      page.on("framenavigated", (frame: { url: () => string }) => {
+        if (!started && matchesConfiguredUrl(frame.url(), urlPattern)) {
+          void startRecorder("url");
         }
       });
-    };
 
-    void context.exposeBinding("__replayrightStartRecording", async () => {
-      finish("manual");
-    });
-
-    context.on("page", (page) => {
-      void watchPage(page);
-    });
-
-    const onData = (buffer: Buffer) => {
-      if (buffer.toString("utf8").trim().toLowerCase() === "r") {
-        finish("manual");
-      }
-    };
-
-    if (stdin.isTTY) {
-      stdin.setRawMode(true);
-      stdin.resume();
-      stdin.on("data", onData);
-      stdout.write(
-        "Replayright pre-record mode. Click the in-page button or press r in the terminal to start recording.\n"
-      );
-    }
-
-    void (async () => {
-      const page = context.pages()[0] ?? (await context.newPage());
-      await watchPage(page);
       await page.goto(options.entryUrl);
-      if (matchesConfiguredUrl(page.url())) {
-        finish("url");
-      }
-    })();
 
-    context.once("close", () => {
-      if (stdin.isTTY) {
-        stdin.off("data", onData);
-        stdin.setRawMode(false);
-        stdin.pause();
-      }
-    });
-  });
-
-  await context.close();
-  return startedUrl;
-}
-
-export async function captureDomSnapshots(options: {
-  statements: string[];
-  outputDir: string;
-  userDataDir?: string;
-  stdout?: NodeJS.WriteStream;
-}): Promise<DomSnapshotCaptureResult> {
-  const stdout = options.stdout ?? process.stdout;
-  const context = options.userDataDir
-    ? await chromium.launchPersistentContext(options.userDataDir, { headless: true })
-    : await (async () => {
-        const browser = await chromium.launch({ headless: true });
-        return await browser.newContext();
-      })();
-  const page = context.pages()[0] ?? (await context.newPage());
-  const snapshots = new Map<number, string>();
-  const clickStatements = options.statements.filter((statement) => statement.includes(".click();"));
-  let warning: string | null = null;
-
-  page.setDefaultTimeout(5000);
-  page.setDefaultNavigationTimeout(5000);
-
-  try {
-    for (let index = 0; index < options.statements.length; index += 1) {
-      const statement = options.statements[index];
-
-      if (statement.includes(".click();")) {
-        stdout.write(
-          `Saving: capturing DOM ${snapshots.size + 1}/${clickStatements.length} before click...\n`
-        );
-        const fileName = `dom-${String(snapshots.size + 1).padStart(3, "0")}.html`;
-        const absolutePath = path.join(options.outputDir, fileName);
-        await mkdir(options.outputDir, { recursive: true });
-        await writeFile(absolutePath, await page.content(), "utf8");
-        snapshots.set(index, absolutePath);
+      if (!options.triggerOptions?.startRecordingManually && !urlPattern) {
+        await startRecorder("immediate");
+      } else {
+        stdout.write("Replayright is waiting to start recording...\n");
+        if (matchesConfiguredUrl(page.url(), urlPattern)) {
+          await startRecorder("url");
+        }
       }
 
-      const executeStatement = new Function(
-        "page",
-        "expect",
-        `return (async () => { ${statement} })();`
-      ) as (page: Page, expect: typeof import("playwright/test").expect) => Promise<void>;
-      try {
-        await executeStatement(page, expect);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        warning = `DOM snapshot capture stopped after statement ${index + 1}: ${message}`;
-        stdout.write(`Saving: ${warning}\n`);
-        break;
+      if (closeRequested) {
+        await context.close();
       }
+
+      await context.waitForEvent("close");
+      finishExit(0);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      stdout.write(`${message}\n`);
+      finishExit(1);
     }
-  } finally {
-    await context.close();
-  }
+  })();
 
-  return { snapshots, warning };
+  return {
+    waitForExit: async () => await exitPromise,
+    terminate: () => {
+      if (context) {
+        void context.close();
+      } else {
+        closeRequested = true;
+      }
+    },
+    getRecordingEntryUrl: () => currentRecordingEntryUrl,
+  };
 }

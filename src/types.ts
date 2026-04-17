@@ -47,6 +47,7 @@ export type RecordEvent =
 export type RecorderSession = {
   exitCode: number;
   disposition: RecordDisposition | null;
+  recordingEntryUrl?: string;
 };
 
 export type RecordingTriggerOptions = {

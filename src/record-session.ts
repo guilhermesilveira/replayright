@@ -8,6 +8,7 @@ export type SpawnRecorder = (
 ) => Promise<{
   waitForExit: () => Promise<number>;
   terminate: () => void;
+  getRecordingEntryUrl?: () => string;
 }>;
 
 export async function confirmDiscard(
@@ -122,7 +123,11 @@ export async function runRecordingSession(options: {
     disposition = await promptForDisposition(options.prompt, hasArtifacts);
   }
 
-  return { exitCode, disposition };
+  return {
+    exitCode,
+    disposition,
+    recordingEntryUrl: recorder.getRecordingEntryUrl?.(),
+  };
 }
 
 export function createPrompt(): (message: string) => Promise<string> {
