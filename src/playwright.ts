@@ -221,6 +221,7 @@ export async function spawnCodegenRecorder(options: {
   let domSnapshotCount = 0;
   let started = false;
   let closeRequested = false;
+  let closing = false;
   let context: InternalRecorderContext | null = null;
   let currentRecordingEntryUrl = options.entryUrl;
   let resolveExit: ((code: number) => void) | null = null;
@@ -231,6 +232,17 @@ export async function spawnCodegenRecorder(options: {
     const resolve = resolveExit;
     resolveExit = null;
     resolve(code);
+  };
+  const closeContext = async (): Promise<void> => {
+    if (!context || closing) {
+      return;
+    }
+    closing = true;
+    try {
+      await context.close();
+    } finally {
+      finishExit(0);
+    }
   };
 
   const writeCurrentSpec = async (): Promise<void> => {
@@ -346,11 +358,9 @@ export async function spawnCodegenRecorder(options: {
       }
 
       if (closeRequested) {
-        await context.close();
+        await closeContext();
+        return;
       }
-
-      await context.waitForEvent("close");
-      finishExit(0);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       stdout.write(`${message}\n`);
@@ -362,7 +372,7 @@ export async function spawnCodegenRecorder(options: {
     waitForExit: async () => await exitPromise,
     terminate: () => {
       if (context) {
-        void context.close();
+        void closeContext();
       } else {
         closeRequested = true;
       }
