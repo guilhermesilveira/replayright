@@ -136,15 +136,16 @@ export async function recordCommand(
     const rawGeneratedSpec = await readTextFile(rawCodegenFile);
     const rewrittenStatements = getNormalizedRecordingStatements(rawGeneratedSpec, metadata);
     const artifactDir = getRecordingArtifactDirectory(metadata);
-    const domSnapshots = await captureDomSnapshots({
+    const domSnapshotResult = await captureDomSnapshots({
       statements: rewrittenStatements,
       outputDir: domSnapshotRoot,
       userDataDir,
+      stdout: process.stdout,
     });
     const domSnapshotComments = new Map<number, string>();
     const publishedFiles: Record<string, string> = {};
 
-    for (const [statementIndex, absolutePath] of domSnapshots.entries()) {
+    for (const [statementIndex, absolutePath] of domSnapshotResult.snapshots.entries()) {
       const relativeSnapshotPath = path.posix.join(
         artifactDir,
         DOM_SNAPSHOTS_DIR,
@@ -168,6 +169,12 @@ export async function recordCommand(
     await writeMetadata(metadataPath, metadata);
     await writeTextFile(normalizedSpecPath, normalizedSpec);
     await writeTextFile(logPath, logText);
+
+    if (domSnapshotResult.warning) {
+      console.warn(`Saving: ${domSnapshotResult.warning}`);
+    }
+
+    console.log("Saving: publishing recording...");
 
     await publishRecordingBranch({
       repoRoot: projectRoot,

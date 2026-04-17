@@ -11,6 +11,11 @@ export type CommandResult = {
   stderr: string;
 };
 
+export type DomSnapshotCaptureResult = {
+  snapshots: Map<number, string>;
+  warning: string | null;
+};
+
 export async function runPlaywrightCommand(
   args: string[],
   cwd: string,
@@ -279,7 +284,9 @@ export async function captureDomSnapshots(options: {
   statements: string[];
   outputDir: string;
   userDataDir?: string;
-}): Promise<Map<number, string>> {
+  stdout?: NodeJS.WriteStream;
+}): Promise<DomSnapshotCaptureResult> {
+  const stdout = options.stdout ?? process.stdout;
   const context = options.userDataDir
     ? await chromium.launchPersistentContext(options.userDataDir, { headless: true })
     : await (async () => {
@@ -288,12 +295,20 @@ export async function captureDomSnapshots(options: {
       })();
   const page = context.pages()[0] ?? (await context.newPage());
   const snapshots = new Map<number, string>();
+  const clickStatements = options.statements.filter((statement) => statement.includes(".click();"));
+  let warning: string | null = null;
+
+  page.setDefaultTimeout(5000);
+  page.setDefaultNavigationTimeout(5000);
 
   try {
     for (let index = 0; index < options.statements.length; index += 1) {
       const statement = options.statements[index];
 
       if (statement.includes(".click();")) {
+        stdout.write(
+          `Saving: capturing DOM ${snapshots.size + 1}/${clickStatements.length} before click...\n`
+        );
         const fileName = `dom-${String(snapshots.size + 1).padStart(3, "0")}.html`;
         const absolutePath = path.join(options.outputDir, fileName);
         await mkdir(options.outputDir, { recursive: true });
@@ -306,11 +321,18 @@ export async function captureDomSnapshots(options: {
         "expect",
         `return (async () => { ${statement} })();`
       ) as (page: Page, expect: typeof import("playwright/test").expect) => Promise<void>;
-      await executeStatement(page, expect);
+      try {
+        await executeStatement(page, expect);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        warning = `DOM snapshot capture stopped after statement ${index + 1}: ${message}`;
+        stdout.write(`Saving: ${warning}\n`);
+        break;
+      }
     }
   } finally {
     await context.close();
   }
 
-  return snapshots;
+  return { snapshots, warning };
 }

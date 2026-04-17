@@ -28,9 +28,11 @@ describe("runRecordingSession", () => {
   let handlers = new Map<string, (chunk: Buffer) => void>();
   let stdin: NodeJS.ReadStream;
   let stdout: NodeJS.WriteStream;
+  let output = "";
 
   beforeEach(() => {
     handlers = new Map();
+    output = "";
     stdin = {
       isTTY: true,
       setRawMode: (value: boolean) => {
@@ -48,7 +50,10 @@ describe("runRecordingSession", () => {
       },
     } as unknown as NodeJS.ReadStream;
     stdout = {
-      write: () => true,
+      write: (chunk: string | Uint8Array) => {
+        output += String(chunk);
+        return true;
+      },
     } as unknown as NodeJS.WriteStream;
   });
 
@@ -85,5 +90,6 @@ describe("runRecordingSession", () => {
     expect(rawMode).toBe(false);
     expect(terminateCalled).toBe(true);
     expect(session.disposition).toBe("save");
+    expect(output).toContain("Saving...");
   });
 });

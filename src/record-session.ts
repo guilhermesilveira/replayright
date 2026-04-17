@@ -83,9 +83,11 @@ export async function runRecordingSession(options: {
 
     if (key === "s") {
       disposition = "save";
+      stdout.write("Saving...\n");
       recorder.terminate();
     } else if (key === "r") {
       disposition = "restart";
+      stdout.write("Restarting...\n");
       recorder.terminate();
     } else if (key === "a") {
       if (await fileExists(options.outputFile)) {
@@ -95,6 +97,7 @@ export async function runRecordingSession(options: {
         }
       }
       disposition = "abandon";
+      stdout.write("Abandoning...\n");
       recorder.terminate();
     }
   };
