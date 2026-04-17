@@ -94,12 +94,24 @@ async function resolveBranchRef(
   }
 
   throw new Error(
-    `Could not resolve branch \"${branchName}\" locally or on remote \"${remoteName}\"`
+    `Could not resolve branch "${branchName}" locally or on remote "${remoteName}"`
   );
 }
 
 async function ensureGitRepo(gitRunner: GitRunner, cwd: string): Promise<void> {
   await runGitOrThrow(gitRunner, cwd, ["rev-parse", "--show-toplevel"]);
+}
+
+async function switchToBranch(
+  gitRunner: GitRunner,
+  repoRoot: string,
+  branchName: string,
+  startPoint?: string
+): Promise<void> {
+  const args = startPoint
+    ? ["switch", "-C", branchName, startPoint]
+    : ["switch", branchName];
+  await runGitOrThrow(gitRunner, repoRoot, args);
 }
 
 export async function getCurrentBranch(
@@ -131,64 +143,76 @@ export async function publishRecordingBranch(options: {
   const gitRunner = options.gitRunner ?? defaultGitRunner;
   await ensureGitRepo(gitRunner, options.repoRoot);
 
-  const worktreeRoot = path.join(
-    options.workspaceRoot,
-    "worktrees",
-    options.branchName.replaceAll("/", "__")
-  );
-  await removePath(worktreeRoot);
-  await ensureDir(worktreeRoot);
+  await runGitOrThrow(gitRunner, options.repoRoot, [
+    "fetch",
+    options.remoteName,
+    options.branchName,
+    options.baseBranch,
+  ]);
 
-  const exists = await branchExists(
+  const targetExists = await branchExists(
     gitRunner,
     options.repoRoot,
     options.branchName,
     options.remoteName
   );
 
-  try {
-    const ref = exists
-      ? await resolveBranchRef(
-          gitRunner,
-          options.repoRoot,
-          options.branchName,
-          options.remoteName
-        )
-      : await resolveBranchRef(
-          gitRunner,
-          options.repoRoot,
-          options.baseBranch,
-          options.remoteName
-        );
-
-    await runGitOrThrow(gitRunner, options.repoRoot, [
-      "worktree",
-      "add",
-      "--detach",
-      worktreeRoot,
-      ref,
-    ]);
-
-    for (const [relativePath, contents] of Object.entries(options.files)) {
-      await writeTextFile(path.join(worktreeRoot, relativePath), contents);
+  if (targetExists) {
+    if (await localBranchExists(gitRunner, options.repoRoot, options.branchName)) {
+      await switchToBranch(gitRunner, options.repoRoot, options.branchName);
+    } else {
+      await switchToBranch(
+        gitRunner,
+        options.repoRoot,
+        options.branchName,
+        `${options.remoteName}/${options.branchName}`
+      );
     }
 
-    await runGitOrThrow(gitRunner, worktreeRoot, ["add", "-A"]);
-    const status = await runGitOrThrow(gitRunner, worktreeRoot, ["status", "--short"]);
-    if (!status.trim()) {
-      return;
+    if (await remoteBranchExists(gitRunner, options.repoRoot, options.branchName, options.remoteName)) {
+      await runGitOrThrow(gitRunner, options.repoRoot, [
+        "merge",
+        "--ff-only",
+        `${options.remoteName}/${options.branchName}`,
+      ]);
     }
-    await runGitOrThrow(gitRunner, worktreeRoot, ["commit", "-m", options.commitMessage]);
-    await runGitOrThrow(gitRunner, worktreeRoot, [
-      "push",
-      "-u",
-      options.remoteName,
-      `HEAD:refs/heads/${options.branchName}`,
-    ]);
-  } finally {
-    await gitRunner(["worktree", "remove", "--force", worktreeRoot], options.repoRoot);
-    await removePath(worktreeRoot);
+  } else {
+    const baseRef = await resolveBranchRef(
+      gitRunner,
+      options.repoRoot,
+      options.baseBranch,
+      options.remoteName
+    );
+    await switchToBranch(gitRunner, options.repoRoot, options.branchName, baseRef);
   }
+
+  for (const [relativePath, contents] of Object.entries(options.files)) {
+    await writeTextFile(path.join(options.repoRoot, relativePath), contents);
+  }
+
+  const filePaths = Object.keys(options.files).sort();
+  if (!filePaths.length) {
+    return;
+  }
+
+  await runGitOrThrow(gitRunner, options.repoRoot, ["add", "--", ...filePaths]);
+  const status = await runGitOrThrow(gitRunner, options.repoRoot, [
+    "status",
+    "--short",
+    "--",
+    ...filePaths,
+  ]);
+  if (!status.trim()) {
+    return;
+  }
+
+  await runGitOrThrow(gitRunner, options.repoRoot, ["commit", "-m", options.commitMessage]);
+  await runGitOrThrow(gitRunner, options.repoRoot, [
+    "push",
+    "-u",
+    options.remoteName,
+    options.branchName,
+  ]);
 }
 
 export async function materializeRecordingBranch(options: {

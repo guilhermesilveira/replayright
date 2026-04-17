@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "playwright";
+import { sanitizeDomSnapshotHtml } from "./dom-sanitize.js";
 import { getPlaywrightCliPath } from "./package-paths.js";
 import type { RecordingTriggerOptions } from "./types.js";
 
@@ -322,7 +323,7 @@ export async function spawnCodegenRecorder(options: {
           const fileName = `dom-${String(domSnapshotCount).padStart(3, "0")}.html`;
           const absolutePath = path.join(options.domSnapshotsDir, fileName);
           await mkdir(options.domSnapshotsDir, { recursive: true });
-          await writeFile(absolutePath, payload.html, "utf8");
+          await writeFile(absolutePath, sanitizeDomSnapshotHtml(payload.html), "utf8");
           pendingDomSnapshotPaths.push(path.posix.join(options.artifactDir, "dom", fileName));
         }
       );
