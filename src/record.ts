@@ -18,8 +18,8 @@ import { writeMetadata } from "./metadata.js";
 import { sanitizeRecordingName } from "./naming.js";
 import {
   getRecordingArtifactDirectory,
+  getNormalizedRecordingStatements,
   normalizeGeneratedSpec,
-  rewriteRecordedBody,
 } from "./normalize.js";
 import {
   captureDomSnapshots,
@@ -134,7 +134,7 @@ export async function recordCommand(
     };
 
     const rawGeneratedSpec = await readTextFile(rawCodegenFile);
-    const rewrittenStatements = rewriteRecordedBody(rawGeneratedSpec, metadata);
+    const rewrittenStatements = getNormalizedRecordingStatements(rawGeneratedSpec, metadata);
     const artifactDir = getRecordingArtifactDirectory(metadata);
     const domSnapshots = await captureDomSnapshots({
       statements: rewrittenStatements,

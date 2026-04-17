@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  getNormalizedRecordingStatements,
   getRecordingArtifactDirectory,
   normalizeGeneratedSpec,
 } from "../src/normalize.js";
@@ -79,5 +80,23 @@ test('test', async ({ page }) => {
     expect(normalized).toContain(
       "// current DOM is docs/test-volatile-recordings/stage/pr-514/dom/dom-001.html"
     );
+  });
+
+  it("extracts executable statements from the generated spec body only", () => {
+    const raw = `
+import { test, expect } from '@playwright/test';
+
+test('test', async ({ page }) => {
+  await page.goto('https://example.com/login');
+  await page.getByRole('button', { name: 'Submit' }).click();
+});
+`;
+
+    const statements = getNormalizedRecordingStatements(raw, metadata);
+
+    expect(statements).toEqual([
+      'await page.goto(process.env.REPLAYRIGHT_ENTRY_URL ?? "https://example.com/login");',
+      "await page.getByRole('button', { name: 'Submit' }).click();",
+    ]);
   });
 });

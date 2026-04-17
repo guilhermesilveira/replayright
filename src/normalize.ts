@@ -79,7 +79,7 @@ export function rewriteRecordedBody(body: string, metadata: RecordingMetadata): 
   return rewritten;
 }
 
-function extractRecordedBody(rawGeneratedSpec: string): string {
+export function extractRecordedBody(rawGeneratedSpec: string): string {
   const withoutImport = rawGeneratedSpec.replace(IMPORT_PATTERN, "").trim();
   const headerMatch = withoutImport.match(TEST_HEADER_PATTERN);
 
@@ -148,6 +148,25 @@ export function normalizeGeneratedSpec(
     `});`,
     ``,
   ].join("\n");
+}
+
+export function getNormalizedRecordingStatements(
+  rawGeneratedSpec: string,
+  metadata: RecordingMetadata
+): string[] {
+  const trimmed = rawGeneratedSpec.trim();
+
+  if (!trimmed) {
+    throw new Error("Generated Playwright spec is empty");
+  }
+
+  if (!IMPORT_PATTERN.test(trimmed)) {
+    throw new Error(
+      "Generated Playwright spec does not contain the expected @playwright/test import"
+    );
+  }
+
+  return rewriteRecordedBody(extractRecordedBody(trimmed), metadata);
 }
 
 export function getRecordingArtifactDirectory(metadata: RecordingMetadata): string {
