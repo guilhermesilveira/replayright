@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
-import { emptyDirectory, ensureDir, removePath, writeTextFile } from "./fs-utils.js";
+import { ensureDir, removePath, writeTextFile } from "./fs-utils.js";
 
 export type GitRunner = (
   args: string[],
@@ -48,23 +48,74 @@ async function runGitOrThrow(
   return result.stdout.trim();
 }
 
+async function localBranchExists(
+  gitRunner: GitRunner,
+  cwd: string,
+  branchName: string
+): Promise<boolean> {
+  const local = await gitRunner(["show-ref", "--verify", `refs/heads/${branchName}`], cwd);
+  return local.exitCode === 0;
+}
+
+async function remoteBranchExists(
+  gitRunner: GitRunner,
+  cwd: string,
+  branchName: string,
+  remoteName: string
+): Promise<boolean> {
+  const remote = await gitRunner(["ls-remote", "--heads", remoteName, branchName], cwd);
+  return remote.exitCode === 0 && remote.stdout.trim().length > 0;
+}
+
 async function branchExists(
   gitRunner: GitRunner,
   cwd: string,
   branchName: string,
   remoteName: string
 ): Promise<boolean> {
-  const local = await gitRunner(["show-ref", "--verify", `refs/heads/${branchName}`], cwd);
-  if (local.exitCode === 0) {
-    return true;
+  return (
+    (await localBranchExists(gitRunner, cwd, branchName)) ||
+    (await remoteBranchExists(gitRunner, cwd, branchName, remoteName))
+  );
+}
+
+async function resolveBranchRef(
+  gitRunner: GitRunner,
+  cwd: string,
+  branchName: string,
+  remoteName: string
+): Promise<string> {
+  if (await localBranchExists(gitRunner, cwd, branchName)) {
+    return branchName;
   }
 
-  const remote = await gitRunner(["ls-remote", "--heads", remoteName, branchName], cwd);
-  return remote.exitCode === 0 && remote.stdout.trim().length > 0;
+  if (await remoteBranchExists(gitRunner, cwd, branchName, remoteName)) {
+    return `${remoteName}/${branchName}`;
+  }
+
+  throw new Error(
+    `Could not resolve branch \"${branchName}\" locally or on remote \"${remoteName}\"`
+  );
 }
 
 async function ensureGitRepo(gitRunner: GitRunner, cwd: string): Promise<void> {
   await runGitOrThrow(gitRunner, cwd, ["rev-parse", "--show-toplevel"]);
+}
+
+export async function getCurrentBranch(
+  repoRoot: string,
+  gitRunner: GitRunner = defaultGitRunner
+): Promise<string> {
+  await ensureGitRepo(gitRunner, repoRoot);
+  const branchName = await runGitOrThrow(gitRunner, repoRoot, ["branch", "--show-current"]);
+
+  if (!branchName) {
+    throw new Error(
+      "Unable to determine the current branch. Pass --under-test-branch explicitly when recording from a detached HEAD."
+    );
+  }
+
+  return branchName;
 }
 
 export async function publishRecordingBranch(options: {
@@ -72,6 +123,7 @@ export async function publishRecordingBranch(options: {
   workspaceRoot: string;
   branchName: string;
   remoteName: string;
+  baseBranch: string;
   files: Record<string, string>;
   commitMessage: string;
   gitRunner?: GitRunner;
@@ -79,7 +131,11 @@ export async function publishRecordingBranch(options: {
   const gitRunner = options.gitRunner ?? defaultGitRunner;
   await ensureGitRepo(gitRunner, options.repoRoot);
 
-  const worktreeRoot = path.join(options.workspaceRoot, "worktrees", options.branchName.replaceAll("/", "__"));
+  const worktreeRoot = path.join(
+    options.workspaceRoot,
+    "worktrees",
+    options.branchName.replaceAll("/", "__")
+  );
   await removePath(worktreeRoot);
   await ensureDir(worktreeRoot);
 
@@ -91,31 +147,28 @@ export async function publishRecordingBranch(options: {
   );
 
   try {
-    if (exists) {
-      const ref = (
-        await gitRunner(["show-ref", "--verify", `refs/heads/${options.branchName}`], options.repoRoot)
-      ).exitCode === 0
-        ? options.branchName
-        : `${options.remoteName}/${options.branchName}`;
-      await runGitOrThrow(gitRunner, options.repoRoot, [
-        "worktree",
-        "add",
-        "--detach",
-        worktreeRoot,
-        ref,
-      ]);
-      await runGitOrThrow(gitRunner, worktreeRoot, ["checkout", "-B", options.branchName]);
-    } else {
-      await runGitOrThrow(gitRunner, options.repoRoot, [
-        "worktree",
-        "add",
-        "--detach",
-        worktreeRoot,
-        "HEAD",
-      ]);
-      await runGitOrThrow(gitRunner, worktreeRoot, ["checkout", "--orphan", options.branchName]);
-      await emptyDirectory(worktreeRoot);
-    }
+    const ref = exists
+      ? await resolveBranchRef(
+          gitRunner,
+          options.repoRoot,
+          options.branchName,
+          options.remoteName
+        )
+      : await resolveBranchRef(
+          gitRunner,
+          options.repoRoot,
+          options.baseBranch,
+          options.remoteName
+        );
+
+    await runGitOrThrow(gitRunner, options.repoRoot, [
+      "worktree",
+      "add",
+      "--detach",
+      worktreeRoot,
+      ref,
+    ]);
+    await runGitOrThrow(gitRunner, worktreeRoot, ["checkout", "-B", options.branchName]);
 
     for (const [relativePath, contents] of Object.entries(options.files)) {
       await writeTextFile(path.join(worktreeRoot, relativePath), contents);

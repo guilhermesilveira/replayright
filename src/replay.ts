@@ -6,14 +6,14 @@ import {
   REPLAYS_DIR,
   TMP_ROOT,
 } from "./constants.js";
+import { ensureDir, findFirstFileByName, writeTextFile } from "./fs-utils.js";
 import { cleanupMaterializedBranch, materializeRecordingBranch } from "./git.js";
-import { getReplayPlaywrightConfigPath } from "./package-paths.js";
 import { buildLocalReplayLog } from "./log.js";
 import { readMetadata } from "./metadata.js";
 import { getRecordingBranchName } from "./naming.js";
+import { getReplayPlaywrightConfigPath } from "./package-paths.js";
 import { runPlaywrightCommand } from "./playwright.js";
 import type { ReplayResult } from "./types.js";
-import { ensureDir, writeTextFile } from "./fs-utils.js";
 
 function extractFailingTest(stdout: string): string | null {
   const match = stdout.match(/^\s*1\)\s+(.*)$/m);
@@ -60,8 +60,15 @@ export async function replayCommand(
   const startedAt = new Date().toISOString();
 
   try {
-    const metadata = await readMetadata(path.join(worktreeRoot, RECORDING_METADATA_FILE));
+    const metadataFile = await findFirstFileByName(worktreeRoot, RECORDING_METADATA_FILE);
+
+    if (!metadataFile) {
+      throw new Error(`Could not find ${RECORDING_METADATA_FILE} in ${branchName}`);
+    }
+
+    const metadata = await readMetadata(metadataFile);
     const replayUrl = entryUrlOverride ?? metadata.entryUrl;
+    const recordingSpecPath = path.join(path.dirname(metadataFile), RECORDING_SPEC_FILE);
     const rawLogPath = path.join(replayRoot, "playwright.raw.log");
     const jsonResultPath = path.join(replayRoot, "result.json");
     const artifactRoot = replayRoot;
@@ -69,12 +76,7 @@ export async function replayCommand(
     await ensureDir(artifactRoot);
 
     const result = await runPlaywrightCommand(
-      [
-        "test",
-        path.join(worktreeRoot, RECORDING_SPEC_FILE),
-        "--config",
-        getReplayPlaywrightConfigPath(),
-      ],
+      ["test", recordingSpecPath, "--config", getReplayPlaywrightConfigPath()],
       projectRoot,
       {
         REPLAYRIGHT_ENTRY_URL: replayUrl,

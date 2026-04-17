@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { normalizeGeneratedSpec } from "../src/normalize.js";
+import {
+  getRecordingArtifactDirectory,
+  normalizeGeneratedSpec,
+} from "../src/normalize.js";
 import type { RecordingMetadata } from "../src/types.js";
 
 const metadata: RecordingMetadata = {
@@ -13,6 +16,8 @@ const metadata: RecordingMetadata = {
   restartsBeforePublish: 0,
   projectRoot: "/tmp/project",
   remoteName: "origin",
+  underTestBranch: "stage",
+  recordingsDir: "docs/test-volatile-recordings",
 };
 
 describe("normalizeGeneratedSpec", () => {
@@ -23,11 +28,35 @@ import { test, expect } from '@playwright/test';
 test('test', async ({ page }) => {
   await page.goto('https://example.com/login');
   await page.getByRole('button', { name: 'Submit' }).click();
+  await page.goto('https://example.com/dashboard');
 });
 `;
 
     const normalized = normalizeGeneratedSpec(raw, metadata);
     expect(normalized).toContain('process.env.REPLAYRIGHT_ENTRY_URL ?? "https://example.com/login"');
-    expect(normalized).toContain('test("recording: PR-514"');
+    expect(normalized).toMatch(/page\.waitForURL\(new RegExp\("\^https:\/\/example\\\\\.com\/dashboard/);
+    expect(normalized).toContain("page.getByRole('button', { name: 'Submit' }).click();");
+    expect(normalized).not.toContain("await page.goto('https://example.com/dashboard');");
+  });
+
+  it("keeps direct browser navigations as goto when no navigational action caused them", () => {
+    const raw = `
+import { test, expect } from '@playwright/test';
+
+test('test', async ({ page }) => {
+  await page.goto('https://example.com/login');
+  await page.locator('div').nth(1).click();
+  await page.goto('https://www.google.com/');
+});
+`;
+
+    const normalized = normalizeGeneratedSpec(raw, metadata);
+    expect(normalized).toContain("await page.goto('https://www.google.com/');");
+  });
+
+  it("builds the artifact directory under the configured recordings root", () => {
+    expect(getRecordingArtifactDirectory(metadata)).toBe(
+      "docs/test-volatile-recordings/pr-514"
+    );
   });
 });

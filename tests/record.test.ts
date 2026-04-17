@@ -25,6 +25,8 @@ describe("record side effects", () => {
       restartsBeforePublish: 1,
       projectRoot: "/tmp/project",
       remoteName: "origin",
+      underTestBranch: "stage",
+      recordingsDir: "docs/test-volatile-recordings",
     };
 
     const log = buildSessionLog(metadata, [
@@ -33,7 +35,8 @@ describe("record side effects", () => {
       { type: "save", at: "2026-01-01T00:00:02.000Z" },
     ]);
 
-    expect(log).toContain("Restarts before publish: 1");
+    expect(log).toContain("Under-test branch: stage");
+    expect(log).toContain("Recordings dir: docs/test-volatile-recordings");
     expect(log).toContain("restart requested");
   });
 
@@ -52,6 +55,8 @@ describe("record side effects", () => {
       restartsBeforePublish: 0,
       projectRoot: "/tmp/project",
       remoteName: "origin",
+      underTestBranch: "stage",
+      recordingsDir: "docs/test-volatile-recordings",
     };
 
     const spec = normalizeGeneratedSpec(
@@ -63,6 +68,6 @@ describe("record side effects", () => {
       await mod.writeTextFile(target, spec);
     });
 
-    await expect(readFile(target, "utf8")).resolves.toContain("Replayright recording");
+    await expect(readFile(target, "utf8")).resolves.toContain("underTestBranch");
   });
 });

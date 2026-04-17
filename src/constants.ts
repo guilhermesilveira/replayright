@@ -1,6 +1,6 @@
 import path from "node:path";
 
-export const RECORDINGS_DIR = "recording";
+export const DEFAULT_RECORDINGS_DIR = "docs/test-volatile-recordings";
 export const RECORDING_SPEC_FILE = "recording.spec.ts";
 export const RECORDING_METADATA_FILE = "recording.metadata.json";
 export const RECORDING_LOG_FILE = "recording.session.log.md";

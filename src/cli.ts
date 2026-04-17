@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { Command } from "commander";
 import path from "node:path";
+import { DEFAULT_RECORDINGS_DIR } from "./constants.js";
 import { recordCommand } from "./record.js";
 import { replayCommand } from "./replay.js";
 
@@ -19,19 +20,32 @@ program
   .command("record")
   .option("-p, --project <path>", "project root to operate on", process.cwd())
   .option("-r, --remote <name>", "git remote name to publish/fetch recordings", "origin")
+  .option("-b, --under-test-branch <branch>", "branch under test; defaults to the current branch")
+  .option(
+    "-d, --recordings-dir <path>",
+    "directory inside the branch where recording artifacts are stored",
+    DEFAULT_RECORDINGS_DIR
+  )
   .argument("<name>", "recording name")
   .argument("<entryUrl>", "entry URL to record")
   .action(
     async (
       name: string,
       entryUrl: string,
-      options: { project: string; remote: string }
+      options: {
+        project: string;
+        remote: string;
+        underTestBranch?: string;
+        recordingsDir: string;
+      }
     ) => {
       await recordCommand(
         resolveProjectRoot(options.project),
         name,
         entryUrl,
-        options.remote
+        options.remote,
+        options.underTestBranch,
+        options.recordingsDir
       );
     }
   );

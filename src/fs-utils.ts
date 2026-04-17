@@ -42,3 +42,28 @@ export async function emptyDirectory(dirPath: string): Promise<void> {
 export async function removePath(targetPath: string): Promise<void> {
   await rm(targetPath, { force: true, recursive: true });
 }
+
+export async function findFirstFileByName(
+  rootPath: string,
+  fileName: string,
+  ignoredDirectories = new Set([".git", "node_modules", "dist", ".tmp"])
+): Promise<string | null> {
+  const entries = await readdir(rootPath, { withFileTypes: true });
+
+  for (const entry of entries) {
+    const fullPath = path.join(rootPath, entry.name);
+
+    if (entry.isFile() && entry.name === fileName) {
+      return fullPath;
+    }
+
+    if (entry.isDirectory() && !ignoredDirectories.has(entry.name)) {
+      const nested = await findFirstFileByName(fullPath, fileName, ignoredDirectories);
+      if (nested) {
+        return nested;
+      }
+    }
+  }
+
+  return null;
+}

@@ -9,6 +9,8 @@ export type RecordingMetadata = {
   restartsBeforePublish: number;
   projectRoot: string;
   remoteName: string;
+  underTestBranch: string;
+  recordingsDir: string;
 };
 
 export type ReplayArtifactPaths = {

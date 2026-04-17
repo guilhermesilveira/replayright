@@ -27,6 +27,8 @@ describe("metadata", () => {
       restartsBeforePublish: 2,
       projectRoot: "/tmp/project",
       remoteName: "origin",
+      underTestBranch: "stage",
+      recordingsDir: "docs/test-volatile-recordings",
     };
 
     const filePath = path.join(dir, "recording.metadata.json");

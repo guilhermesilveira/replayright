@@ -1,6 +1,101 @@
+import path from "node:path";
 import type { RecordingMetadata } from "./types.js";
 
 const IMPORT_PATTERN = /import\s+\{\s*test\s*,\s*expect\s*\}\s+from\s+['"]@playwright\/test['"];?/;
+const TEST_HEADER_PATTERN = /test\(['"][^'"]+['"],\s*async\s*\(\{\s*page\s*\}\)\s*=>\s*\{/;
+const GOTO_PATTERN = /^await page\.goto\((['"`])(?<url>.*?)\1\);$/;
+
+function escapeForRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function isSemanticallyNavigationalAction(line: string): boolean {
+  if (/\.press\((['"`])Enter\1\);$/.test(line)) {
+    return true;
+  }
+
+  if (!line.endsWith(".click();")) {
+    return false;
+  }
+
+  return /getByRole\((['"`])(link|button)\1/.test(line);
+}
+
+function rewriteActionToWaitForUrl(actionLine: string, targetUrl: string): string[] {
+  const actionWithoutAwait = actionLine.replace(/^await\s+/, "");
+  const urlPattern = `new RegExp(${JSON.stringify(`^${escapeForRegExp(targetUrl)}(?:[?#].*)?$`)})`;
+
+  return [
+    `await Promise.all([`,
+    `  page.waitForURL(${urlPattern}),`,
+    `  ${actionWithoutAwait}`,
+    `]);`,
+  ];
+}
+
+function rewriteRecordedBody(body: string, metadata: RecordingMetadata): string[] {
+  const rawLines = body
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  const rewritten: string[] = [];
+  let replacedEntryGoto = false;
+
+  for (const line of rawLines) {
+    const gotoMatch = line.match(GOTO_PATTERN);
+
+    if (!gotoMatch?.groups?.url) {
+      rewritten.push(line);
+      continue;
+    }
+
+    if (!replacedEntryGoto) {
+      rewritten.push(
+        `await page.goto(process.env.REPLAYRIGHT_ENTRY_URL ?? ${JSON.stringify(metadata.entryUrl)});`
+      );
+      replacedEntryGoto = true;
+      continue;
+    }
+
+    const targetUrl = gotoMatch.groups.url;
+    const previousLine = rewritten.at(-1);
+
+    if (previousLine && isSemanticallyNavigationalAction(previousLine)) {
+      rewritten.pop();
+      rewritten.push(...rewriteActionToWaitForUrl(previousLine, targetUrl));
+      continue;
+    }
+
+    rewritten.push(line);
+  }
+
+  if (!replacedEntryGoto) {
+    rewritten.unshift(
+      `await page.goto(process.env.REPLAYRIGHT_ENTRY_URL ?? ${JSON.stringify(metadata.entryUrl)});`
+    );
+  }
+
+  return rewritten;
+}
+
+function extractRecordedBody(rawGeneratedSpec: string): string {
+  const withoutImport = rawGeneratedSpec.replace(IMPORT_PATTERN, "").trim();
+  const headerMatch = withoutImport.match(TEST_HEADER_PATTERN);
+
+  if (!headerMatch || headerMatch.index === undefined) {
+    throw new Error("Generated Playwright spec does not contain the expected test wrapper");
+  }
+
+  const bodyStart = headerMatch.index + headerMatch[0].length;
+  const bodyEnd = withoutImport.lastIndexOf("});");
+
+  if (bodyEnd <= bodyStart) {
+    throw new Error("Generated Playwright spec has an invalid test body");
+  }
+
+  return withoutImport.slice(bodyStart, bodyEnd).trim();
+}
 
 export function normalizeGeneratedSpec(
   rawGeneratedSpec: string,
@@ -12,22 +107,15 @@ export function normalizeGeneratedSpec(
     throw new Error("Generated Playwright spec is empty");
   }
 
-  let normalized = trimmed;
-
-  if (!IMPORT_PATTERN.test(normalized)) {
+  if (!IMPORT_PATTERN.test(trimmed)) {
     throw new Error(
       "Generated Playwright spec does not contain the expected @playwright/test import"
     );
   }
 
-  normalized = normalized.replace(IMPORT_PATTERN, "");
-  normalized = normalized.replace(
-    /test\(['"][^'"]+['"],\s*async\s*\(\{\s*page\s*\}\)\s*=>\s*\{/,
-    `test(${JSON.stringify(`recording: ${metadata.name}`)}, async ({ page }) => {`
-  );
-  normalized = normalized.replace(
-    /await page\.goto\((["'`]).*?\1\);/,
-    `await page.goto(process.env.REPLAYRIGHT_ENTRY_URL ?? ${JSON.stringify(metadata.entryUrl)});`
+  const rewrittenBodyLines = rewriteRecordedBody(
+    extractRecordedBody(trimmed),
+    metadata
   );
 
   return [
@@ -39,14 +127,26 @@ export function normalizeGeneratedSpec(
         branchName: metadata.branchName,
         entryUrl: metadata.entryUrl,
         remoteName: metadata.remoteName,
+        underTestBranch: metadata.underTestBranch,
+        recordingsDir: metadata.recordingsDir,
       },
       null,
       2
     )} as const;`,
     ``,
     `test.describe("Replayright recording", () => {`,
-    ...normalized.split("\n").map((line) => `  ${line}`),
+    `  test(${JSON.stringify(`recording: ${metadata.name}`)}, async ({ page }) => {`,
+    `    test.info().annotations.push({`,
+    `      type: "replayright-recording",`,
+    `      description: JSON.stringify(recordingMetadata),`,
+    `    });`,
+    ...rewrittenBodyLines.map((line) => `    ${line}`),
+    `  });`,
     `});`,
     ``,
   ].join("\n");
+}
+
+export function getRecordingArtifactDirectory(metadata: RecordingMetadata): string {
+  return path.posix.join(metadata.recordingsDir, metadata.sanitizedName);
 }
