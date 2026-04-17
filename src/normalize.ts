@@ -148,5 +148,9 @@ export function normalizeGeneratedSpec(
 }
 
 export function getRecordingArtifactDirectory(metadata: RecordingMetadata): string {
-  return path.posix.join(metadata.recordingsDir, metadata.sanitizedName);
+  return path.posix.join(
+    metadata.recordingsDir,
+    metadata.underTestBranch,
+    metadata.sanitizedName
+  );
 }

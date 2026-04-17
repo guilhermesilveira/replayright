@@ -54,9 +54,9 @@ test('test', async ({ page }) => {
     expect(normalized).toContain("await page.goto('https://www.google.com/');");
   });
 
-  it("builds the artifact directory under the configured recordings root", () => {
+  it("builds the artifact directory under the configured recordings root and branch", () => {
     expect(getRecordingArtifactDirectory(metadata)).toBe(
-      "docs/test-volatile-recordings/pr-514"
+      "docs/test-volatile-recordings/stage/pr-514"
     );
   });
 });
