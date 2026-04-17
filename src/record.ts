@@ -1,6 +1,7 @@
 import path from "node:path";
 import {
   DEFAULT_RECORDINGS_DIR,
+  DOM_SNAPSHOTS_DIR,
   GENERATED_DIR,
   RAW_CODEGEN_FILE,
   RECORDING_LOG_FILE,
@@ -8,6 +9,7 @@ import {
   RECORDING_SPEC_FILE,
   SESSIONS_DIR,
   TMP_ROOT,
+  USER_DATA_DIR,
 } from "./constants.js";
 import { ensureDir, readTextFile, removePath, writeTextFile } from "./fs-utils.js";
 import { getCurrentBranch, publishRecordingBranch } from "./git.js";
@@ -17,10 +19,19 @@ import { sanitizeRecordingName } from "./naming.js";
 import {
   getRecordingArtifactDirectory,
   normalizeGeneratedSpec,
+  rewriteRecordedBody,
 } from "./normalize.js";
-import { spawnCodegenRecorder } from "./playwright.js";
+import {
+  captureDomSnapshots,
+  spawnCodegenRecorder,
+  waitForRecordingStart,
+} from "./playwright.js";
 import { createPrompt, runRecordingSession } from "./record-session.js";
-import type { RecordEvent, RecordingMetadata } from "./types.js";
+import type {
+  RecordEvent,
+  RecordingMetadata,
+  RecordingTriggerOptions,
+} from "./types.js";
 
 function assertValidUrl(entryUrl: string): void {
   try {
@@ -36,7 +47,8 @@ export async function recordCommand(
   entryUrl: string,
   remoteName = "origin",
   underTestBranch?: string,
-  recordingsDir = DEFAULT_RECORDINGS_DIR
+  recordingsDir = DEFAULT_RECORDINGS_DIR,
+  triggerOptions: RecordingTriggerOptions = {}
 ): Promise<void> {
   assertValidUrl(entryUrl);
   const sanitizedName = sanitizeRecordingName(name);
@@ -45,6 +57,8 @@ export async function recordCommand(
   const sessionRoot = path.join(workspaceRoot, SESSIONS_DIR, sanitizedName);
   const generatedRoot = path.join(sessionRoot, GENERATED_DIR);
   const rawCodegenFile = path.join(generatedRoot, RAW_CODEGEN_FILE);
+  const userDataDir = path.join(sessionRoot, USER_DATA_DIR);
+  const domSnapshotRoot = path.join(sessionRoot, DOM_SNAPSHOTS_DIR);
   const prompt = createPrompt();
   const resolvedUnderTestBranch =
     underTestBranch ?? (await getCurrentBranch(projectRoot));
@@ -63,11 +77,20 @@ export async function recordCommand(
 
   while (true) {
     await removePath(rawCodegenFile);
+    await removePath(domSnapshotRoot);
+    await ensureDir(userDataDir);
+
+    const recordingEntryUrl = await waitForRecordingStart({
+      entryUrl,
+      userDataDir,
+      ...triggerOptions,
+    });
 
     const session = await runRecordingSession({
-      entryUrl,
+      entryUrl: recordingEntryUrl,
       outputFile: rawCodegenFile,
-      spawnRecorder: spawnCodegenRecorder,
+      spawnRecorder: (outputFile, resolvedEntryUrl) =>
+        spawnCodegenRecorder(outputFile, resolvedEntryUrl, userDataDir),
       prompt,
     });
 
@@ -100,7 +123,7 @@ export async function recordCommand(
       name,
       sanitizedName,
       branchName,
-      entryUrl,
+      entryUrl: recordingEntryUrl,
       recordedAt: now,
       updatedAt: new Date().toISOString(),
       restartsBeforePublish,
@@ -111,13 +134,36 @@ export async function recordCommand(
     };
 
     const rawGeneratedSpec = await readTextFile(rawCodegenFile);
-    const normalizedSpec = normalizeGeneratedSpec(rawGeneratedSpec, metadata);
+    const rewrittenStatements = rewriteRecordedBody(rawGeneratedSpec, metadata);
+    const artifactDir = getRecordingArtifactDirectory(metadata);
+    const domSnapshots = await captureDomSnapshots({
+      statements: rewrittenStatements,
+      outputDir: domSnapshotRoot,
+      userDataDir,
+    });
+    const domSnapshotComments = new Map<number, string>();
+    const publishedFiles: Record<string, string> = {};
+
+    for (const [statementIndex, absolutePath] of domSnapshots.entries()) {
+      const relativeSnapshotPath = path.posix.join(
+        artifactDir,
+        DOM_SNAPSHOTS_DIR,
+        path.basename(absolutePath)
+      );
+      domSnapshotComments.set(statementIndex, relativeSnapshotPath);
+      publishedFiles[relativeSnapshotPath] = await readTextFile(absolutePath);
+    }
+
+    const normalizedSpec = normalizeGeneratedSpec(
+      rawGeneratedSpec,
+      metadata,
+      domSnapshotComments
+    );
     const logText = buildSessionLog(metadata, events);
 
     const metadataPath = path.join(sessionRoot, RECORDING_METADATA_FILE);
     const normalizedSpecPath = path.join(sessionRoot, RECORDING_SPEC_FILE);
     const logPath = path.join(sessionRoot, RECORDING_LOG_FILE);
-    const artifactDir = getRecordingArtifactDirectory(metadata);
 
     await writeMetadata(metadataPath, metadata);
     await writeTextFile(normalizedSpecPath, normalizedSpec);
@@ -130,6 +176,7 @@ export async function recordCommand(
       remoteName,
       baseBranch: resolvedUnderTestBranch,
       files: {
+        ...publishedFiles,
         [path.posix.join(artifactDir, RECORDING_METADATA_FILE)]: `${JSON.stringify(metadata, null, 2)}\n`,
         [path.posix.join(artifactDir, RECORDING_SPEC_FILE)]: normalizedSpec,
         [path.posix.join(artifactDir, RECORDING_LOG_FILE)]: logText,
@@ -137,9 +184,7 @@ export async function recordCommand(
       commitMessage: `recording: update ${name}`,
     });
 
-    console.log(
-      `Recording "${name}" published to ${branchName}.`
-    );
+    console.log(`Recording "${name}" published to ${branchName}.`);
     return;
   }
 }

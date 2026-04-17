@@ -22,6 +22,14 @@ program
   .option("-r, --remote <name>", "git remote name to publish/fetch recordings", "origin")
   .option("-b, --under-test-branch <branch>", "branch under test; defaults to the current branch")
   .option(
+    "--start-recording-manually",
+    "open the site first and only start Playwright codegen when you trigger it"
+  )
+  .option(
+    "--start-recording-url <regex>",
+    "start Playwright codegen automatically when the full URL or absolute path matches the regex"
+  )
+  .option(
     "-d, --recordings-dir <path>",
     "directory inside the branch where recording artifacts are stored",
     DEFAULT_RECORDINGS_DIR
@@ -37,6 +45,8 @@ program
         remote: string;
         underTestBranch?: string;
         recordingsDir: string;
+        startRecordingManually?: boolean;
+        startRecordingUrl?: string;
       }
     ) => {
       await recordCommand(
@@ -45,7 +55,11 @@ program
         entryUrl,
         options.remote,
         options.underTestBranch,
-        options.recordingsDir
+        options.recordingsDir,
+        {
+          startRecordingManually: options.startRecordingManually,
+          startRecordingUrlPattern: options.startRecordingUrl,
+        }
       );
     }
   );

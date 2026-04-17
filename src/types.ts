@@ -48,3 +48,8 @@ export type RecorderSession = {
   exitCode: number;
   disposition: RecordDisposition | null;
 };
+
+export type RecordingTriggerOptions = {
+  startRecordingManually?: boolean;
+  startRecordingUrlPattern?: string;
+};

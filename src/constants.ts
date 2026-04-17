@@ -5,6 +5,8 @@ export const RECORDING_SPEC_FILE = "recording.spec.ts";
 export const RECORDING_METADATA_FILE = "recording.metadata.json";
 export const RECORDING_LOG_FILE = "recording.session.log.md";
 export const RAW_CODEGEN_FILE = "recording.codegen.spec.ts";
+export const DOM_SNAPSHOTS_DIR = "dom";
+export const USER_DATA_DIR = "user-data";
 
 export const TMP_ROOT = ".tmp";
 export const SESSIONS_DIR = "sessions";

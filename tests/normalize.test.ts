@@ -59,4 +59,25 @@ test('test', async ({ page }) => {
       "docs/test-volatile-recordings/stage/pr-514"
     );
   });
+
+  it("annotates click statements with DOM snapshot paths", () => {
+    const raw = `
+import { test, expect } from '@playwright/test';
+
+test('test', async ({ page }) => {
+  await page.goto('https://example.com/login');
+  await page.getByRole('button', { name: 'Submit' }).click();
+});
+`;
+
+    const normalized = normalizeGeneratedSpec(
+      raw,
+      metadata,
+      new Map([[1, "docs/test-volatile-recordings/stage/pr-514/dom/dom-001.html"]])
+    );
+
+    expect(normalized).toContain(
+      "// current DOM is docs/test-volatile-recordings/stage/pr-514/dom/dom-001.html"
+    );
+  });
 });

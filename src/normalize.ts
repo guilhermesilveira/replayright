@@ -21,7 +21,7 @@ function isSemanticallyNavigationalAction(line: string): boolean {
   return /getByRole\((['"`])(link|button)\1/.test(line);
 }
 
-function rewriteActionToWaitForUrl(actionLine: string, targetUrl: string): string[] {
+function rewriteActionToWaitForUrl(actionLine: string, targetUrl: string): string {
   const actionWithoutAwait = actionLine.replace(/^await\s+/, "");
   const urlPattern = `new RegExp(${JSON.stringify(`^${escapeForRegExp(targetUrl)}(?:[?#].*)?$`)})`;
 
@@ -30,10 +30,10 @@ function rewriteActionToWaitForUrl(actionLine: string, targetUrl: string): strin
     `  page.waitForURL(${urlPattern}),`,
     `  ${actionWithoutAwait}`,
     `]);`,
-  ];
+  ].join("\n");
 }
 
-function rewriteRecordedBody(body: string, metadata: RecordingMetadata): string[] {
+export function rewriteRecordedBody(body: string, metadata: RecordingMetadata): string[] {
   const rawLines = body
     .split("\n")
     .map((line) => line.trim())
@@ -59,11 +59,11 @@ function rewriteRecordedBody(body: string, metadata: RecordingMetadata): string[
     }
 
     const targetUrl = gotoMatch.groups.url;
-    const previousLine = rewritten.at(-1);
+    const previousStatement = rewritten.at(-1);
 
-    if (previousLine && isSemanticallyNavigationalAction(previousLine)) {
+    if (previousStatement && isSemanticallyNavigationalAction(previousStatement)) {
       rewritten.pop();
-      rewritten.push(...rewriteActionToWaitForUrl(previousLine, targetUrl));
+      rewritten.push(rewriteActionToWaitForUrl(previousStatement, targetUrl));
       continue;
     }
 
@@ -99,7 +99,8 @@ function extractRecordedBody(rawGeneratedSpec: string): string {
 
 export function normalizeGeneratedSpec(
   rawGeneratedSpec: string,
-  metadata: RecordingMetadata
+  metadata: RecordingMetadata,
+  domSnapshotComments = new Map<number, string>()
 ): string {
   const trimmed = rawGeneratedSpec.trim();
 
@@ -113,10 +114,12 @@ export function normalizeGeneratedSpec(
     );
   }
 
-  const rewrittenBodyLines = rewriteRecordedBody(
-    extractRecordedBody(trimmed),
-    metadata
-  );
+  const rewrittenStatements = rewriteRecordedBody(extractRecordedBody(trimmed), metadata);
+  const renderedBodyLines = rewrittenStatements.flatMap((statement, index) => {
+    const lines = statement.split("\n");
+    const comment = domSnapshotComments.get(index);
+    return comment ? [`// current DOM is ${comment}`, ...lines] : lines;
+  });
 
   return [
     `import { test, expect } from "@playwright/test";`,
@@ -140,7 +143,7 @@ export function normalizeGeneratedSpec(
     `      type: "replayright-recording",`,
     `      description: JSON.stringify(recordingMetadata),`,
     `    });`,
-    ...rewrittenBodyLines.map((line) => `    ${line}`),
+    ...renderedBodyLines.map((line) => `    ${line}`),
     `  });`,
     `});`,
     ``,
