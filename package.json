@@ -17,9 +17,10 @@
     "access": "public"
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.json",
+    "build": "rm -rf dist && tsc -p tsconfig.json && chmod +x dist/cli.js",
     "clean": "rm -rf dist tests/*.js tests/*.d.ts",
     "dev": "tsx src/cli.ts",
+    "prepack": "pnpm build",
     "test": "vitest run",
     "test:watch": "vitest"
   },
