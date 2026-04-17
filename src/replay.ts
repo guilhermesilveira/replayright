@@ -1,16 +1,22 @@
 import path from "node:path";
 import {
+  DEFAULT_RECORDINGS_DIR,
   RECORDING_LOG_FILE,
   RECORDING_METADATA_FILE,
   RECORDING_SPEC_FILE,
   REPLAYS_DIR,
   TMP_ROOT,
 } from "./constants.js";
-import { ensureDir, findFirstFileByName, writeTextFile } from "./fs-utils.js";
-import { cleanupMaterializedBranch, materializeRecordingBranch } from "./git.js";
+import { ensureDir, fileExists, writeTextFile } from "./fs-utils.js";
+import {
+  cleanupMaterializedBranch,
+  getCurrentBranch,
+  materializeRecordingBranch,
+} from "./git.js";
 import { buildLocalReplayLog } from "./log.js";
 import { readMetadata } from "./metadata.js";
-import { getRecordingBranchName } from "./naming.js";
+import { sanitizeRecordingName } from "./naming.js";
+import { getRecordingArtifactDirectory } from "./normalize.js";
 import { getReplayPlaywrightConfigPath } from "./package-paths.js";
 import { runPlaywrightCommand } from "./playwright.js";
 import type { ReplayResult } from "./types.js";
@@ -42,9 +48,10 @@ export async function replayCommand(
   projectRoot: string,
   name: string,
   entryUrlOverride?: string,
-  remoteName = "origin"
+  remoteName = "origin",
+  recordingsDir = DEFAULT_RECORDINGS_DIR
 ): Promise<void> {
-  const branchName = getRecordingBranchName(name);
+  const branchName = await getCurrentBranch(projectRoot);
   const workspaceRoot = path.join(projectRoot, TMP_ROOT);
   const replayRoot = path.join(workspaceRoot, REPLAYS_DIR, branchName.replaceAll("/", "__"));
 
@@ -60,10 +67,30 @@ export async function replayCommand(
   const startedAt = new Date().toISOString();
 
   try {
-    const metadataFile = await findFirstFileByName(worktreeRoot, RECORDING_METADATA_FILE);
+    const sanitizedName = sanitizeRecordingName(name);
+    const metadataFile = path.join(
+      worktreeRoot,
+      getRecordingArtifactDirectory({
+        schemaVersion: 1,
+        name,
+        sanitizedName,
+        branchName,
+        entryUrl: "",
+        recordedAt: "",
+        updatedAt: "",
+        restartsBeforePublish: 0,
+        projectRoot,
+        remoteName,
+        underTestBranch: branchName,
+        recordingsDir,
+      }),
+      RECORDING_METADATA_FILE
+    );
 
-    if (!metadataFile) {
-      throw new Error(`Could not find ${RECORDING_METADATA_FILE} in ${branchName}`);
+    if (!(await fileExists(metadataFile))) {
+      throw new Error(
+        `Could not find ${RECORDING_METADATA_FILE} for recording "${name}" on branch "${branchName}"`
+      );
     }
 
     const metadata = await readMetadata(metadataFile);

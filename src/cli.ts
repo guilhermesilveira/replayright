@@ -54,13 +54,18 @@ program
   .command("replay")
   .option("-p, --project <path>", "project root to operate on", process.cwd())
   .option("-r, --remote <name>", "git remote name to publish/fetch recordings", "origin")
+  .option(
+    "-d, --recordings-dir <path>",
+    "directory inside the branch where recording artifacts are stored",
+    DEFAULT_RECORDINGS_DIR
+  )
   .argument("<name>", "recording name")
   .argument("[entryUrlOverride]", "optional override URL")
   .action(
     async (
       name: string,
       entryUrlOverride: string | undefined,
-      options: { project: string; remote: string }
+      options: { project: string; remote: string; recordingsDir: string }
     ) => {
       if (entryUrlOverride) {
         new URL(entryUrlOverride);
@@ -69,7 +74,8 @@ program
         resolveProjectRoot(options.project),
         name,
         entryUrlOverride,
-        options.remote
+        options.remote,
+        options.recordingsDir
       );
     }
   );

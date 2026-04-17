@@ -18,7 +18,3 @@ export function sanitizeRecordingName(name: string): string {
 
   return sanitized;
 }
-
-export function getRecordingBranchName(name: string): string {
-  return `recordings/${sanitizeRecordingName(name)}`;
-}

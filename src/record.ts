@@ -13,7 +13,7 @@ import { ensureDir, readTextFile, removePath, writeTextFile } from "./fs-utils.j
 import { getCurrentBranch, publishRecordingBranch } from "./git.js";
 import { buildSessionLog } from "./log.js";
 import { writeMetadata } from "./metadata.js";
-import { getRecordingBranchName, sanitizeRecordingName } from "./naming.js";
+import { sanitizeRecordingName } from "./naming.js";
 import {
   getRecordingArtifactDirectory,
   normalizeGeneratedSpec,
@@ -40,7 +40,6 @@ export async function recordCommand(
 ): Promise<void> {
   assertValidUrl(entryUrl);
   const sanitizedName = sanitizeRecordingName(name);
-  const branchName = getRecordingBranchName(name);
   const now = new Date().toISOString();
   const workspaceRoot = path.join(projectRoot, TMP_ROOT);
   const sessionRoot = path.join(workspaceRoot, SESSIONS_DIR, sanitizedName);
@@ -49,6 +48,7 @@ export async function recordCommand(
   const prompt = createPrompt();
   const resolvedUnderTestBranch =
     underTestBranch ?? (await getCurrentBranch(projectRoot));
+  const branchName = resolvedUnderTestBranch;
 
   await ensureDir(generatedRoot);
 
@@ -138,7 +138,7 @@ export async function recordCommand(
     });
 
     console.log(
-      `Recording "${name}" published to ${branchName} from ${resolvedUnderTestBranch}.`
+      `Recording "${name}" published to ${branchName}.`
     );
     return;
   }

@@ -1,8 +1,8 @@
 # Replayright
 
 Replayright is a CLI that records real browser flows with Playwright codegen,
-publishes them to dedicated git branches, and replays them later against the
-recorded URL or an override URL.
+publishes them onto the selected git branch, and replays them later against
+the recorded URL or an override URL.
 
 Replayright should usually be run from the target project root, or with
 `--project /path/to/project`. The only project-specific setting in v1 is the

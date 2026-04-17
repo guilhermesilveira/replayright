@@ -168,7 +168,6 @@ export async function publishRecordingBranch(options: {
       worktreeRoot,
       ref,
     ]);
-    await runGitOrThrow(gitRunner, worktreeRoot, ["checkout", "-B", options.branchName]);
 
     for (const [relativePath, contents] of Object.entries(options.files)) {
       await writeTextFile(path.join(worktreeRoot, relativePath), contents);
@@ -184,7 +183,7 @@ export async function publishRecordingBranch(options: {
       "push",
       "-u",
       options.remoteName,
-      options.branchName,
+      `HEAD:refs/heads/${options.branchName}`,
     ]);
   } finally {
     await gitRunner(["worktree", "remove", "--force", worktreeRoot], options.repoRoot);
