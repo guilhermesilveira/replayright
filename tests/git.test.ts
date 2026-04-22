@@ -2,7 +2,11 @@ import path from "node:path";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
-import { publishRecordingBranch, type GitRunner } from "../src/git.js";
+import {
+  prepareRecordingBranch,
+  publishRecordingBranch,
+  type GitRunner,
+} from "../src/git.js";
 
 const tempDirs: string[] = [];
 
@@ -11,6 +15,46 @@ afterEach(async () => {
 });
 
 describe("publishRecordingBranch", () => {
+  it("prepares the local branch before recording starts", async () => {
+    const repoRoot = await mkdtemp(path.join(os.tmpdir(), "replayright-git-"));
+    tempDirs.push(repoRoot);
+
+    const calls: string[][] = [];
+    const gitRunner: GitRunner = async (args) => {
+      calls.push(args);
+
+      if (args[0] === "rev-parse") {
+        return { exitCode: 0, stdout: `${repoRoot}\n`, stderr: "" };
+      }
+
+      if (args[0] === "show-ref") {
+        return args[2] === "refs/heads/stage"
+          ? { exitCode: 0, stdout: "ok\n", stderr: "" }
+          : { exitCode: 1, stdout: "", stderr: "" };
+      }
+
+      if (args[0] === "ls-remote") {
+        return args[3] === "stage"
+          ? { exitCode: 0, stdout: "abc\trefs/heads/stage\n", stderr: "" }
+          : { exitCode: 1, stdout: "", stderr: "" };
+      }
+
+      return { exitCode: 0, stdout: "", stderr: "" };
+    };
+
+    await prepareRecordingBranch({
+      repoRoot,
+      branchName: "stage",
+      remoteName: "origin",
+      baseBranch: "stage",
+      gitRunner,
+    });
+
+    expect(calls).toContainEqual(["fetch", "origin", "stage", "stage"]);
+    expect(calls).toContainEqual(["switch", "stage"]);
+    expect(calls).toContainEqual(["merge", "--ff-only", "origin/stage"]);
+  });
+
   it("fetches, switches to the target branch, and stages only recording files", async () => {
     const repoRoot = await mkdtemp(path.join(os.tmpdir(), "replayright-git-"));
     tempDirs.push(repoRoot);

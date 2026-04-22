@@ -107,7 +107,6 @@ export async function runRecordingSession(options: {
     stdin.setRawMode(true);
     stdin.resume();
     stdin.on("data", onData);
-    stdout.write("Recording started. Press s to save, r to restart, a to abandon.\n");
   }
 
   const exitCode = await recorder.waitForExit();

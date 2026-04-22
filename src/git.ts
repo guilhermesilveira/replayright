@@ -114,30 +114,11 @@ async function switchToBranch(
   await runGitOrThrow(gitRunner, repoRoot, args);
 }
 
-export async function getCurrentBranch(
-  repoRoot: string,
-  gitRunner: GitRunner = defaultGitRunner
-): Promise<string> {
-  await ensureGitRepo(gitRunner, repoRoot);
-  const branchName = await runGitOrThrow(gitRunner, repoRoot, ["branch", "--show-current"]);
-
-  if (!branchName) {
-    throw new Error(
-      "Unable to determine the current branch. Pass --under-test-branch explicitly when recording from a detached HEAD."
-    );
-  }
-
-  return branchName;
-}
-
-export async function publishRecordingBranch(options: {
+export async function prepareRecordingBranch(options: {
   repoRoot: string;
-  workspaceRoot: string;
   branchName: string;
   remoteName: string;
   baseBranch: string;
-  files: Record<string, string>;
-  commitMessage: string;
   gitRunner?: GitRunner;
 }): Promise<void> {
   const gitRunner = options.gitRunner ?? defaultGitRunner;
@@ -169,22 +150,66 @@ export async function publishRecordingBranch(options: {
       );
     }
 
-    if (await remoteBranchExists(gitRunner, options.repoRoot, options.branchName, options.remoteName)) {
+    if (
+      await remoteBranchExists(
+        gitRunner,
+        options.repoRoot,
+        options.branchName,
+        options.remoteName
+      )
+    ) {
       await runGitOrThrow(gitRunner, options.repoRoot, [
         "merge",
         "--ff-only",
         `${options.remoteName}/${options.branchName}`,
       ]);
     }
-  } else {
-    const baseRef = await resolveBranchRef(
-      gitRunner,
-      options.repoRoot,
-      options.baseBranch,
-      options.remoteName
-    );
-    await switchToBranch(gitRunner, options.repoRoot, options.branchName, baseRef);
+    return;
   }
+
+  const baseRef = await resolveBranchRef(
+    gitRunner,
+    options.repoRoot,
+    options.baseBranch,
+    options.remoteName
+  );
+  await switchToBranch(gitRunner, options.repoRoot, options.branchName, baseRef);
+}
+
+export async function getCurrentBranch(
+  repoRoot: string,
+  gitRunner: GitRunner = defaultGitRunner
+): Promise<string> {
+  await ensureGitRepo(gitRunner, repoRoot);
+  const branchName = await runGitOrThrow(gitRunner, repoRoot, ["branch", "--show-current"]);
+
+  if (!branchName) {
+    throw new Error(
+      "Unable to determine the current branch. Pass --under-test-branch explicitly when recording from a detached HEAD."
+    );
+  }
+
+  return branchName;
+}
+
+export async function publishRecordingBranch(options: {
+  repoRoot: string;
+  workspaceRoot: string;
+  branchName: string;
+  remoteName: string;
+  baseBranch: string;
+  files: Record<string, string>;
+  commitMessage: string;
+  gitRunner?: GitRunner;
+}): Promise<void> {
+  const gitRunner = options.gitRunner ?? defaultGitRunner;
+  await prepareRecordingBranch({
+    repoRoot: options.repoRoot,
+    branchName: options.branchName,
+    remoteName: options.remoteName,
+    baseBranch: options.baseBranch,
+    gitRunner,
+  });
 
   for (const [relativePath, contents] of Object.entries(options.files)) {
     await writeTextFile(path.join(options.repoRoot, relativePath), contents);

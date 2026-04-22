@@ -13,7 +13,11 @@ import {
   USER_DATA_DIR,
 } from "./constants.js";
 import { ensureDir, readTextFile, removePath, writeTextFile } from "./fs-utils.js";
-import { getCurrentBranch, publishRecordingBranch } from "./git.js";
+import {
+  getCurrentBranch,
+  prepareRecordingBranch,
+  publishRecordingBranch,
+} from "./git.js";
 import { buildSessionLog } from "./log.js";
 import { writeMetadata } from "./metadata.js";
 import { sanitizeRecordingName } from "./naming.js";
@@ -57,6 +61,13 @@ export async function recordCommand(
     underTestBranch ?? (await getCurrentBranch(projectRoot));
   const branchName = resolvedUnderTestBranch;
   const artifactDir = path.posix.join(recordingsDir, resolvedUnderTestBranch, sanitizedName);
+
+  await prepareRecordingBranch({
+    repoRoot: projectRoot,
+    branchName,
+    remoteName,
+    baseBranch: resolvedUnderTestBranch,
+  });
 
   await ensureDir(generatedRoot);
 
@@ -139,7 +150,7 @@ export async function recordCommand(
       domFiles = [];
     }
 
-    for (const fileName of domFiles.sort()) {
+    for (const fileName of domFiles.filter((name) => /^dom-\d+\.html$/.test(name)).sort()) {
       const absolutePath = path.join(domSnapshotRoot, fileName);
       const relativeSnapshotPath = path.posix.join(artifactDir, DOM_SNAPSHOTS_DIR, fileName);
       publishedFiles[relativeSnapshotPath] = await readTextFile(absolutePath);

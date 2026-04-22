@@ -1,4 +1,5 @@
 import path from "node:path";
+import { NAVIGATION_TRIGGER_COMMENT } from "./constants.js";
 import type { RecordingMetadata } from "./types.js";
 
 const IMPORT_PATTERN = /import\s+\{\s*test\s*,\s*expect\s*\}\s+from\s+['"]@playwright\/test['"];?/;
@@ -41,12 +42,19 @@ export function rewriteRecordedBody(body: string, metadata: RecordingMetadata): 
 
   const rewritten: string[] = [];
   let replacedEntryGoto = false;
+  let navigationTriggeredByAction = false;
 
   for (const line of rawLines) {
+    if (line === NAVIGATION_TRIGGER_COMMENT) {
+      navigationTriggeredByAction = true;
+      continue;
+    }
+
     const gotoMatch = line.match(GOTO_PATTERN);
 
     if (!gotoMatch?.groups?.url) {
       rewritten.push(line);
+      navigationTriggeredByAction = false;
       continue;
     }
 
@@ -55,19 +63,25 @@ export function rewriteRecordedBody(body: string, metadata: RecordingMetadata): 
         `await page.goto(process.env.REPLAYRIGHT_ENTRY_URL ?? ${JSON.stringify(metadata.entryUrl)});`
       );
       replacedEntryGoto = true;
+      navigationTriggeredByAction = false;
       continue;
     }
 
     const targetUrl = gotoMatch.groups.url;
     const previousStatement = rewritten.at(-1);
 
-    if (previousStatement && isSemanticallyNavigationalAction(previousStatement)) {
+    if (
+      previousStatement &&
+      (navigationTriggeredByAction || isSemanticallyNavigationalAction(previousStatement))
+    ) {
       rewritten.pop();
       rewritten.push(rewriteActionToWaitForUrl(previousStatement, targetUrl));
+      navigationTriggeredByAction = false;
       continue;
     }
 
     rewritten.push(line);
+    navigationTriggeredByAction = false;
   }
 
   if (!replacedEntryGoto) {

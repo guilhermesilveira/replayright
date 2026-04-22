@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { NAVIGATION_TRIGGER_COMMENT } from "../src/constants.js";
 import {
   getNormalizedRecordingStatements,
   getRecordingArtifactDirectory,
@@ -80,6 +81,25 @@ test('test', async ({ page }) => {
     expect(normalized).toContain(
       "// current DOM is docs/test-volatile-recordings/stage/pr-514/dom/dom-001.html"
     );
+  });
+
+  it("rewrites locator clicks followed by tagged navigations into waitForURL", () => {
+    const raw = `
+import { test, expect } from '@playwright/test';
+
+test('test', async ({ page }) => {
+  await page.goto('https://example.com/login');
+  await page.locator('[data-testid="send-button"]').click();
+  ${NAVIGATION_TRIGGER_COMMENT}
+  await page.goto('https://example.com/dashboard');
+});
+`;
+
+    const normalized = normalizeGeneratedSpec(raw, metadata);
+
+    expect(normalized).toContain("page.locator('[data-testid=\"send-button\"]').click();");
+    expect(normalized).toContain("page.waitForURL(");
+    expect(normalized).not.toContain("await page.goto('https://example.com/dashboard');");
   });
 
   it("extracts executable statements from the generated spec body only", () => {
